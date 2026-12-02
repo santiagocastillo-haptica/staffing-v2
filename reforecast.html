@@ -275,8 +275,8 @@ function buildTotalesPersonaSemana() {
 // Horas libres de una persona en una semana, descontando lo que ya tiene en OTROS
 // proyectos y lo que se le propone en este. Capacidad sobre 40 h, ponderada por su % de capacidad.
 function capacidadHoras(p, wk) {
-  if (wk && esSemanaOff(wk)) return 0; // semana off del equipo
-  return 40 * (p in capacidadesRf ? capacidadesRf[p] : 1);
+  const fac = wk ? factorSemana(wk) : 1; // 0 en semanas off, 0.6 en la semana 1 de 2027
+  return 40 * fac * (p in capacidadesRf ? capacidadesRf[p] : 1);
 }
 function horasOtrosProyectos(p, wk, equipoMatrix) {
   const total = totalesPersonaSemana[p + '|' + wk] || 0;

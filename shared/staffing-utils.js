@@ -213,14 +213,18 @@ function getFullWeekRange() {
 // `key` debe ser semanaAnioKey(semana, año) — configMap ahora se indexa por
 // semana+año, no solo por semana, para no mezclar años distintos.
 // Semanas en las que todo el equipo está off (cierre de año): capacidad 0% para todo.
-const SEMANAS_OFF = new Set(['2026-52', '2026-53', '2027-1']);
+const SEMANAS_OFF = new Set(['2026-52', '2026-53']);
 function esSemanaOff(key) { return SEMANAS_OFF.has(key); }
+// Semanas con capacidad parcial (fracción máxima de las 40 h): semana 1 de 2027 → 60%.
+const SEMANAS_PARCIALES = { '2027-1': 0.6 };
+function factorSemana(key) { return esSemanaOff(key) ? 0 : (key in SEMANAS_PARCIALES ? SEMANAS_PARCIALES[key] : 1); }
 
 function capPct(key, configMap) {
   if (esSemanaOff(key)) return 0;
+  const fac = factorSemana(key);
   const cfg = (configMap && configMap[key]) || {};
   const cap = 40 - (cfg.festivos || 0) * 8 - (cfg.tardes_libres || 0) * 4;
-  return Math.min(cap, 40) / 40;
+  return Math.min(cap, 40) / 40 * fac;
 }
 
 function pctClass(pct) {

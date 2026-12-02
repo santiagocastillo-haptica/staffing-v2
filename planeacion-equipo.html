@@ -232,7 +232,7 @@
 <div class="modal-overlay" id="proyectoModal">
   <div class="modal">
     <h3>Nuevo proyecto (simulado)</h3>
-    <div class="modal-hint">Se reparte el total de horas en partes iguales entre las semanas de duración (sin contar las semanas off 52, 53 y 1) y se suma a la demanda como horas sin asignar a una persona. No cambia los datos reales.</div>
+    <div class="modal-hint">Se reparte el total de horas en partes iguales entre las semanas de duración (sin contar las semanas off 52 y 53; la semana 1 de 2027 tiene capacidad máxima de 60%) y se suma a la demanda como horas sin asignar a una persona. No cambia los datos reales.</div>
     <div class="pm-grid">
       <div class="modal-field"><label>Cliente</label><input type="text" id="pCliente" autocomplete="off" /></div>
       <div class="modal-field"><label>Código</label><input type="text" id="pCodigo" placeholder="Ej: TELMEX-02" autocomplete="off" /></div>
@@ -510,7 +510,8 @@ function computeWeekly() {
     const activasEn = personasActivas.filter(x => activaEn(x, w.monday));
     const nPersonas = activasEn.length + nuevos;
     const off = esSemanaOff(w.key); // semana off: nadie tiene capacidad
-    const headcount = off ? 0 : activasEn.reduce((s, x) => s + capOf(x), 0) + nuevos; // en FTE
+    const fac = factorSemana(w.key); // 0 en semanas off, 0.6 en la semana 1 de 2027
+    const headcount = (activasEn.reduce((s, x) => s + capOf(x), 0) + nuevos) * fac; // en FTE
     const capacidad = headcount * HORAS_SEMANA;
     const porRol = {};
     const add = (r, d, c) => { const o = porRol[r] || (porRol[r] = { demanda: 0, capacidad: 0, residual: 0 }); o.demanda += d; o.capacidad += c; };
@@ -523,8 +524,8 @@ function computeWeekly() {
       if (!pr.keys.has(w.key)) return;
       Object.entries(pr.horasPorRol || {}).forEach(([r, hh]) => add(r, hh / pr.keys.size, 0));
     });
-    personasActivas.filter(x => activaEn(x, w.monday)).forEach(x => add(rolDe(x), 0, off ? 0 : capOf(x) * HORAS_SEMANA));
-    hires.filter(h => hireMonday(h) <= w.monday).forEach(h => add(rolDe(hireKey(h)), 0, off ? 0 : HORAS_SEMANA));
+    personasActivas.filter(x => activaEn(x, w.monday)).forEach(x => add(rolDe(x), 0, capOf(x) * HORAS_SEMANA * fac));
+    hires.filter(h => hireMonday(h) <= w.monday).forEach(h => add(rolDe(hireKey(h)), 0, HORAS_SEMANA * fac));
 
     // Horas residuales: lo que le queda a cada persona frente a su capacidad objetivo
     // (40 h × ocupación objetivo) pero por debajo del mínimo que su rol necesita para un proyecto.
@@ -535,7 +536,7 @@ function computeWeekly() {
       if (off) return; // sin capacidad no hay horas residuales
       const rol = rolDe(clave);
       const carga = Object.values(demEf[clave] || {}).reduce((s, m) => s + (m[w.key] || 0), 0);
-      const libre = Math.max(0, capFrac * HORAS_SEMANA * objetivo - carga);
+      const libre = Math.max(0, capFrac * HORAS_SEMANA * fac * objetivo - carga);
       if (libre > 0 && libre < minBloque(rol)) {
         resPersona[clave] = libre;
         residual += libre;
@@ -693,7 +694,7 @@ function renderEscenario() {
   document.getElementById('hiresCard').style.display = (hires.length || salidas.length || proyectosSim.length || vacantes.length) ? 'block' : 'none';
 }
 
-// Semanas activas consecutivas desde startKey: salta las semanas off del equipo (52, 53 y 1)
+// Semanas activas consecutivas desde startKey: salta las semanas off del equipo (52 y 53)
 function semanasActivasDesde(startKey, n) {
   const full = getFullWeekRange();
   const idx = Math.max(full.findIndex(w => w.key === startKey), 0);
@@ -1069,11 +1070,12 @@ function opcionesAsignar(pr, rol, dem, horasSem) {
     ...hires.map(h => ({ key: hireKey(h), nombre: h.nombre + ' (nuevo)' })),
   ].filter(c => capOf(c.key) > 0).map(c => {
     const cap = capOf(c.key) * HORAS_SEMANA;
-    const antes = keys.reduce((s, k) => s + tot(c.key, k), 0) / keys.length / cap;
-    const despues = antes + hSem / cap;
+    const capTot = keys.reduce((s, k) => s + cap * factorSemana(k), 0);
+    const antes = keys.reduce((s, k) => s + tot(c.key, k), 0) / capTot;
+    const despues = antes + hSem * keys.length / capTot;
     const minB = minBloque(rolDe(c.key));
     const resid = keys.reduce((s, k) => {
-      const libre = cap * obj - (tot(c.key, k) + hSem);
+      const libre = cap * factorSemana(k) * obj - (tot(c.key, k) + hSem);
       return s + (libre > 0 && libre < minB ? libre : 0);
     }, 0) / keys.length;
     return { ...c, antes, despues, resid, mismoRol: rolDe(c.key) === rol };
@@ -1350,7 +1352,7 @@ function renderMatrix(weekly) {
     let html = `<tr class="row-person ${cls}"><td class="col-name">${etiqueta}</td>`;
     weekRange.forEach(w => {
       const hrs = totalPersonaSemana(persona, w.key);
-      const pct = hrs / (HORAS_SEMANA * cap);
+      const pct = hrs / (HORAS_SEMANA * cap * (factorSemana(w.key) || 1));
       const resH = (weeklyPorKey[w.key] && weeklyPorKey[w.key].resPersona[persona]) || 0;
       const marca = resH > 0 ? ` title="${resH.toFixed(1)} h libres, por debajo del mínimo de ${minBloque(rolDe(persona))} h por proyecto: residuales" style="border-bottom:3px solid #f59e0b;${isCurWeek(w) ? 'background:#fff3ee' : ''}"` : ` style="${isCurWeek(w) ? 'background:#fff3ee' : ''}"`;
       html += `<td${marca}>${hrs > 0 ? `<span class="pct-cell ${pctClass(pct)}">${fmtPct(pct)}</span>` : (resH > 0 ? `<span style="font-size:10px;color:#b45309">${fmt(resH)}h</span>` : '')}</td>`;
