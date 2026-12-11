@@ -585,7 +585,7 @@ function allKnownProjectNames() {
 let rolesRows = [];       // [{ persona, row (1-based), activo }]
 let activoColIdx = -1;
 let rolesHeaderLen = 0;
-const VALORES_INACTIVO = ['no', 'inactivo', '0', 'false'];
+const VALORES_INACTIVO = ACTIVO_INACTIVO;
 
 async function loadRolesTable() {
   const res = await gapi.client.sheets.spreadsheets.values.get({
@@ -600,7 +600,7 @@ async function loadRolesTable() {
     persona: normalizaColaborador((r[iPersona] || '').trim()),
     row: i + 2,
     activo: activoColIdx >= 0 ? (r[activoColIdx] || '').trim() : '',
-  })).filter(p => p.persona && !['excluir', 'retirado'].includes(p.activo.toLowerCase()));
+  })).filter(p => p.persona && !ACTIVO_FUERA.includes(normActivo(p.activo)));
 }
 
 async function openPersonasMgmt() {
@@ -622,7 +622,7 @@ function renderPersonasList() {
   const el = document.getElementById('personasList');
   const lista = [...rolesRows].sort((a, b) => a.persona.localeCompare(b.persona));
   el.innerHTML = lista.map(p => {
-    const activa = !VALORES_INACTIVO.includes(p.activo.toLowerCase());
+    const activa = !VALORES_INACTIVO.includes(normActivo(p.activo));
     return `<div class="catalog-row">
       <span class="catalog-name">${p.persona}</span>
       <label class="switch">

@@ -47,6 +47,7 @@ const MONTHS_ES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio',
 function inferAnioLegacy(semana) { return semana >= 36 ? 2025 : 2026; }
 
 function normalizaColaborador(nombre) {
+  if (typeof nombre === 'string') nombre = nombre.replace(/\s+/g, ' ').trim(); // espacios dobles o al borde no deben separar a la misma persona
   return (nombre && NOMBRE_MAP[nombre]) ? NOMBRE_MAP[nombre] : nombre;
 }
 
@@ -283,6 +284,10 @@ function escAttr(s) {
 // nadie se considera inactivo y hasActivoCol viene en false.
 // Activo = "Retirado": personas que ya salieron del equipo. Desaparecen de todas las
 // vistas (filas, filtros, capacidad, sugerencias); su historial sigue en Dashboard_Data.
+// Valor de la columna Activo normalizado (sin tildes, minúsculas) y tolerante a género: Inactiva/Retirada.
+function normActivo(v) { return String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase(); }
+const ACTIVO_INACTIVO = ['no', 'n', 'inactivo', 'inactiva', 'i', '0', 'false', 'falso'];
+const ACTIVO_FUERA = ['excluir', 'excluida', 'retirado', 'retirada'];
 let personasRetiradas = new Set();
 function esRetirada(nombre) { return personasRetiradas.has(nombre); }
 async function fetchPersonasRetiradas() {
@@ -296,7 +301,7 @@ async function fetchPersonasRetiradas() {
       const h = rows[0].map(x => x.trim().toLowerCase());
       const iP = h.indexOf('persona'), iA = h.indexOf('activo');
       if (iP !== -1 && iA !== -1) rows.slice(1).forEach(r => {
-        if ((r[iA] || '').trim().toLowerCase() === 'retirado') {
+        if (['retirado', 'retirada'].includes(normActivo(r[iA]))) {
           const n = normalizaColaborador((r[iP] || '').trim());
           if (n) out.add(n);
         }
@@ -320,8 +325,8 @@ async function fetchPersonasInactivas() {
     if (iPersona === -1 || iActivo === -1) return { hasActivoCol: false, inactivas: new Set() };
     const inactivas = new Set();
     rows.slice(1).forEach(r => {
-      const v = (r[iActivo] || '').trim().toLowerCase();
-      if (['no', 'inactivo', '0', 'false'].includes(v)) {
+      const v = normActivo(r[iActivo]);
+      if (ACTIVO_INACTIVO.includes(v)) {
         const nombre = normalizaColaborador((r[iPersona] || '').trim());
         if (nombre) inactivas.add(nombre);
       }
@@ -372,7 +377,7 @@ async function fetchAllPersonas() {
     // Activo = "Excluir": cuentas que inician sesión pero no son parte del equipo (ej. usuario de prueba)
     const iActivo = h.indexOf('activo');
     return rows.slice(1)
-      .filter(r => iActivo === -1 || !['excluir', 'retirado'].includes((r[iActivo] || '').trim().toLowerCase()))
+      .filter(r => iActivo === -1 || !ACTIVO_FUERA.includes(normActivo(r[iActivo])))
       .map(r => normalizaColaborador((r[iPersona] || '').trim())).filter(Boolean);
   } catch (e) { return []; }
 }
