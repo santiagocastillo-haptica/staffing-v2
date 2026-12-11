@@ -924,7 +924,7 @@ async function loadIndicadoresView() {
     document.getElementById('indKpis').innerHTML = '<div class="state-msg"><div class="spinner"></div>Cargando equipo…</div>';
     try {
       const [todas, est, caps] = await Promise.all([fetchAllPersonas(), fetchPersonasInactivas(), fetchCapacidadesPersonas()]);
-      const activas = todas.filter(p => !est.inactivas.has(p));
+      const activas = todas.filter(p => !est.inactivas.has(p) && !fueraDeFTE(p));
       indEquipo = {
         n: activas.length, fte: activas.reduce((a, p) => a + (p in caps ? caps[p] : 1), 0),
         activas: activas.map(p => ({ p, cap: p in caps ? caps[p] : 1 })).sort((a, b) => a.p.localeCompare(b.p)),
@@ -946,7 +946,7 @@ function renderIndicadoresAuditoria(c) {
 
   // 1. Equipo contado
   const eq = `<details style="${box}"><summary style="${sum}">1. Equipo contado: ${indEquipo.n} personas = ${f1(disp)} FTE</summary>
-    <div style="font-size:12px;color:#5a7a82;margin-top:6px">Suma de la columna Capacidad de Roles_Usuarios (vacía = 100%). No cuentan: Activo = Excluir / Retirado / No.</div>
+    <div style="font-size:12px;color:#5a7a82;margin-top:6px">Suma de la columna Capacidad de Roles_Usuarios (vacía = 100%). No cuentan: Activo = Excluir / Retirado / No, ni Angélica Flechas ni Santiago Castillo.</div>
     ${tab(['Persona', 'Capacidad'], indEquipo.activas.map(x => [x.p, Math.round(x.cap * 100) + '%']))}
     ${indEquipo.inactivas.length ? `<div style="font-size:12px;margin-top:8px"><b>Marcadas inactivas (no cuentan):</b> ${indEquipo.inactivas.join(', ')}</div>` : ''}</details>`;
 

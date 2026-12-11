@@ -288,6 +288,10 @@ function escAttr(s) {
 function normActivo(v) { return String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase(); }
 const ACTIVO_INACTIVO = ['no', 'n', 'inactivo', 'inactiva', 'i', '0', 'false', 'falso'];
 const ACTIVO_FUERA = ['excluir', 'excluida', 'retirado', 'retirada'];
+// Personas que no cuentan en los FTE disponibles (Indicadores y Planeación Equipo), aunque estén activas.
+// Sus horas, si las tienen, siguen contando como demanda.
+const FUERA_DE_FTE = ['angelica flechas', 'santiago castillo'];
+function fueraDeFTE(nombre) { return FUERA_DE_FTE.includes(normActivo(nombre)); }
 let personasRetiradas = new Set();
 function esRetirada(nombre) { return personasRetiradas.has(nombre); }
 async function fetchPersonasRetiradas() {

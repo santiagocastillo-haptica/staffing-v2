@@ -384,7 +384,7 @@ async function loadData() {
       return obj;
     }).filter(r => r.semana && r.colaborador && !esRetirada(r.colaborador));
 
-    personasActivas = todas.filter(p => !estado.inactivas.has(p)).sort();
+    personasActivas = todas.filter(p => !estado.inactivas.has(p) && !fueraDeFTE(p)).sort();
     capacidades = caps;
     rolPrincipal = roles;
 
