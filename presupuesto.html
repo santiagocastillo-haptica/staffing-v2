@@ -595,11 +595,12 @@ async function loadRolesTable() {
   const h = (rows[0] || []).map(x => x.trim().toLowerCase());
   rolesHeaderLen = (rows[0] || []).length;
   activoColIdx = h.indexOf('activo');
-  const iPersona = h.indexOf('persona');
+  const iPersona = h.indexOf('persona'), iCapR = h.indexOf('capacidad');
   rolesRows = rows.slice(1).map((r, i) => ({
     persona: normalizaColaborador((r[iPersona] || '').trim()),
     row: i + 2,
     activo: activoColIdx >= 0 ? (r[activoColIdx] || '').trim() : '',
+    capInactiva: iCapR >= 0 && ['inactivo', 'inactiva'].includes(normActivo(r[iCapR])), // "Inactiva" escrito en Capacidad
   })).filter(p => p.persona && !ACTIVO_FUERA.includes(normActivo(p.activo)));
 }
 
@@ -622,7 +623,7 @@ function renderPersonasList() {
   const el = document.getElementById('personasList');
   const lista = [...rolesRows].sort((a, b) => a.persona.localeCompare(b.persona));
   el.innerHTML = lista.map(p => {
-    const activa = !VALORES_INACTIVO.includes(normActivo(p.activo));
+    const activa = !VALORES_INACTIVO.includes(normActivo(p.activo)) && !(p.capInactiva && !p.activo);
     return `<div class="catalog-row">
       <span class="catalog-name">${p.persona}</span>
       <label class="switch">

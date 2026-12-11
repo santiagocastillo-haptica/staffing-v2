@@ -322,11 +322,14 @@ async function fetchPersonasInactivas() {
     const h = rows[0].map(x => x.trim().toLowerCase());
     const iPersona = h.indexOf('persona');
     const iActivo = h.indexOf('activo');
-    if (iPersona === -1 || iActivo === -1) return { hasActivoCol: false, inactivas: new Set() };
+    const iCap = h.indexOf('capacidad');
+    if (iPersona === -1 || (iActivo === -1 && iCap === -1)) return { hasActivoCol: false, inactivas: new Set() };
     const inactivas = new Set();
     rows.slice(1).forEach(r => {
-      const v = normActivo(r[iActivo]);
-      if (ACTIVO_INACTIVO.includes(v)) {
+      // Inactiva = columna Activo con No/Inactivo/…, o la palabra "Inactivo/a" escrita en Capacidad
+      const enActivo = iActivo !== -1 && ACTIVO_INACTIVO.includes(normActivo(r[iActivo]));
+      const enCap = iCap !== -1 && ['inactivo', 'inactiva'].includes(normActivo(r[iCap]));
+      if (enActivo || enCap) {
         const nombre = normalizaColaborador((r[iPersona] || '').trim());
         if (nombre) inactivas.add(nombre);
       }
