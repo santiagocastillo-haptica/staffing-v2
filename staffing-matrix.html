@@ -225,6 +225,7 @@
       <button class="view-tab-btn" data-view="clasico" onclick="setMainView('clasico')">🗂 Vista Clásica</button>
       <button class="view-tab-btn" data-view="gantt" onclick="setMainView('gantt')">📅 Gantt</button>
       <button class="view-tab-btn" data-view="cierre" onclick="setMainView('cierre')">📋 Cierre de proyecto</button>
+      <button class="view-tab-btn" id="tabIndicadores" data-view="indicadores" onclick="setMainView('indicadores')" style="display:none">📈 Indicadores</button>
     </div>
 
     <div id="dashboardView">
@@ -354,6 +355,24 @@
         <div style="display:flex;gap:8px"><button class="btn-secondary" onclick="window.print()">🖨 Imprimir / guardar PDF</button></div>
       </div>
       <div id="cierreContent"><div class="state-msg">Elige un proyecto para ver su hoja de cierre.</div></div>
+    </div>
+
+    <div id="indicadoresView" style="display:none">
+      <div class="clasico-toolbar">
+        <div class="clasico-toolbar-left" style="gap:10px;flex-wrap:wrap;align-items:center">
+          <label style="font-size:12px;font-weight:700;color:#5a7a82">Ocupación objetivo</label>
+          <input type="number" id="indObjetivo" class="periodo-select" style="width:70px" min="30" max="100" value="85" onchange="renderIndicadores()"> <span style="font-size:12px;color:#5a7a82">%</span>
+        </div>
+      </div>
+      <div style="font-size:12px;color:#5a7a82;margin-bottom:14px;line-height:1.5">
+        <b>FTE requeridos</b> = horas presupuestadas ÷ (40 h × capacidad de la semana × ocupación objetivo). <b>FTE disponibles</b> = personas activas ponderadas por su % de capacidad (Roles_Usuarios). Semanas 52 y 53 en OFF; semana 1 de 2027 al 60%. No incluye Haptiqueños nuevos ni vacantes simuladas (eso está en Planeación Equipo).
+      </div>
+      <div id="indKpis"></div>
+      <h3 style="font-size:14px;margin:18px 0 8px;color:#003237">Mes a mes (próximos 3 meses)</h3>
+      <div id="indMensual"></div>
+      <h3 style="font-size:14px;margin:18px 0 8px;color:#003237">Semana a semana (próximas 12 semanas)</h3>
+      <div style="background:#fff;border-radius:10px;padding:14px;margin-bottom:12px"><canvas id="indChart" height="90"></canvas></div>
+      <div id="indSemanal" style="overflow-x:auto"></div>
     </div>
 
     <div id="ganttView" style="display:none">
@@ -881,10 +900,103 @@ function setMainView(view) {
   document.getElementById('clasicoView').style.display = view === 'clasico' ? '' : 'none';
   document.getElementById('ganttView').style.display = view === 'gantt' ? '' : 'none';
   document.getElementById('cierreView').style.display = view === 'cierre' ? '' : 'none';
+  document.getElementById('indicadoresView').style.display = view === 'indicadores' ? '' : 'none';
   document.querySelectorAll('.view-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   if (view === 'clasico' && !clasicoLoaded) loadClasicoView();
   if (view === 'gantt') loadGanttView();
   if (view === 'cierre') loadCierreView();
+  if (view === 'indicadores') loadIndicadoresView();
+}
+
+// ── Indicadores: FTE requeridos vs disponibles (solo Santiago y María Camila) ──
+const IND_ADMIN_EMAILS = ['santiago.castillo@haptica.co'];
+const IND_ADMIN_PERSONAS = ['santiago castillo', 'maria camila venegas'];
+function puedeVerIndicadores(session) {
+  const sinT = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+  return IND_ADMIN_EMAILS.includes(String(session.email || '').toLowerCase()) || IND_ADMIN_PERSONAS.includes(sinT(session.persona));
+}
+let indEquipo = null, indChartInstance = null;
+async function loadIndicadoresView() {
+  try { const v = localStorage.getItem('ind_objetivo'); if (v) document.getElementById('indObjetivo').value = v; } catch (e) {}
+  if (!indEquipo) {
+    document.getElementById('indKpis').innerHTML = '<div class="state-msg"><div class="spinner"></div>Cargando equipo…</div>';
+    try {
+      const [todas, est, caps] = await Promise.all([fetchAllPersonas(), fetchPersonasInactivas(), fetchCapacidadesPersonas()]);
+      const activas = todas.filter(p => !est.inactivas.has(p));
+      indEquipo = { n: activas.length, fte: activas.reduce((a, p) => a + (p in caps ? caps[p] : 1), 0) };
+    } catch (e) {
+      document.getElementById('indKpis').innerHTML = '<div class="state-msg">⚠️ No se pudo leer Roles_Usuarios.</div>';
+      return;
+    }
+  }
+  renderIndicadores();
+}
+function renderIndicadores() {
+  if (!indEquipo) return;
+  const objEl = document.getElementById('indObjetivo');
+  const obj = Math.min(Math.max(Number(objEl.value) || 85, 30), 100) / 100;
+  try { localStorage.setItem('ind_objetivo', String(Math.round(obj * 100))); } catch (e) {}
+  const cur = getCurrentIsoYearWeek();
+  const curMon = getWeekMonday(cur.semana, cur.año).getTime();
+  const futuras = getFullWeekRange().filter(w => w.monday >= curMon);
+  const horas = {};
+  allData.forEach(r => { const k = semanaAnioKey(r.semana, r.año); horas[k] = (horas[k] || 0) + r.horaspresupuestadas; });
+  const calc = w => {
+    const fac = factorSemana(w.key);
+    const cfg = configMap[w.key] || configMap[w.semana] || {};
+    const cap = Math.min(40, 40 - (cfg.festivos || 0) * 8 - (cfg.tardes_libres || 0) * 4) / 40 * fac;
+    const h = horas[w.key] || 0;
+    const ef = 40 * cap * obj; // horas productivas de 1 FTE esa semana
+    return { w, h, cap, ef, off: cap <= 0, req: ef > 0 ? h / ef : null };
+  };
+  const f1 = v => v === null || v === undefined ? '—' : v.toFixed(1);
+  const disp = indEquipo.fte;
+  const veredicto = b => b === null ? '' : b > 0.5 ? `<span style="color:#b45309;font-weight:700">Sobran ${f1(b)}</span>`
+    : b < -0.5 ? `<span style="color:#dc2626;font-weight:700">Faltan ${f1(-b)}</span>` : '<span style="color:#059669;font-weight:700">OK</span>';
+  const th = 'padding:8px 10px;text-align:right;font-size:11px;color:#5a7a82;white-space:nowrap;border-bottom:1.5px solid #d4dfe2';
+  const td = 'padding:8px 10px;text-align:right;font-size:13px;border-bottom:1px solid #eef3f4;white-space:nowrap';
+
+  // Semanal: próximas 12 semanas
+  const sem = futuras.slice(0, 12).map(calc);
+  document.getElementById('indSemanal').innerHTML = `<table style="border-collapse:collapse;background:#fff;border-radius:10px;width:100%"><thead><tr>
+    <th style="${th};text-align:left">Semana</th><th style="${th}">Horas presup.</th><th style="${th}">Capacidad sem.</th><th style="${th}">FTE requeridos</th><th style="${th}">FTE disponibles</th><th style="${th}">Balance</th></tr></thead><tbody>` +
+    sem.map(x => x.off
+      ? `<tr style="color:#8aa0a6"><td style="${td};text-align:left">S${x.w.semana} · ${weekDateLabel(x.w.semana, x.w.año)}</td><td style="${td}">${Math.round(x.h)}</td><td style="${td}">OFF 0%</td><td style="${td}">—</td><td style="${td}">0.0</td><td style="${td}">—</td></tr>`
+      : `<tr><td style="${td};text-align:left">S${x.w.semana} · ${weekDateLabel(x.w.semana, x.w.año)}</td><td style="${td}">${Math.round(x.h)}</td><td style="${td}">${Math.round(x.cap * 100)}%</td><td style="${td};font-weight:700">${f1(x.req)}</td><td style="${td}">${f1(disp)}</td><td style="${td}">${veredicto(disp - x.req)}</td></tr>`
+    ).join('') + '</tbody></table>';
+
+  // Mensual: mes en curso + 2 siguientes (mes según el jueves de la semana)
+  const mesDe = w => { const d = new Date(w.monday + 3 * 86400000); return d.getFullYear() * 12 + d.getMonth(); };
+  const meses = [...new Set(futuras.map(mesDe))].slice(0, 3);
+  const mens = meses.map(m => {
+    const ws = futuras.filter(w => mesDe(w) === m).map(calc);
+    const activas = ws.filter(x => !x.off);
+    const hTot = activas.reduce((a, x) => a + x.h, 0), ef = ws.reduce((a, x) => a + x.ef, 0);
+    const d = new Date(Math.floor(m / 12), m % 12, 1);
+    return { label: d.toLocaleDateString('es-CO', { month: 'long', year: 'numeric' }).replace(/^./, c => c.toUpperCase()), n: ws.length, nAct: activas.length, h: hTot, req: ef > 0 ? hTot / ef : null, ws };
+  });
+  document.getElementById('indMensual').innerHTML = `<table style="border-collapse:collapse;background:#fff;border-radius:10px;width:100%"><thead><tr>
+    <th style="${th};text-align:left">Mes</th><th style="${th}">Semanas (activas/total)</th><th style="${th}">Horas presup. (sem. activas)</th><th style="${th}">FTE requeridos</th><th style="${th}">FTE disponibles</th><th style="${th}">Balance</th></tr></thead><tbody>` +
+    mens.map(x => `<tr><td style="${td};text-align:left">${x.label}</td><td style="${td}">${x.nAct}/${x.n}</td><td style="${td}">${Math.round(x.h)}</td><td style="${td};font-weight:700">${f1(x.req)}</td><td style="${td}">${x.req === null ? '—' : f1(disp)}</td><td style="${td}">${x.req === null ? '' : veredicto(disp - x.req)}</td></tr>`).join('') + '</tbody></table>';
+
+  const m1 = mens[0];
+  document.getElementById('indKpis').innerHTML = `<div style="display:flex;gap:12px;flex-wrap:wrap">
+    <div style="background:#fff;border-radius:10px;padding:12px 18px"><div style="font-size:11px;color:#5a7a82;font-weight:700">FTE DISPONIBLES (EQUIPO)</div><div style="font-size:26px;font-weight:800;color:#003237">${f1(disp)}</div><div style="font-size:11px;color:#5a7a82">${indEquipo.n} personas activas</div></div>
+    <div style="background:#fff;border-radius:10px;padding:12px 18px"><div style="font-size:11px;color:#5a7a82;font-weight:700">FTE REQUERIDOS · ${m1 ? m1.label.toUpperCase() : ''}</div><div style="font-size:26px;font-weight:800;color:#FA4616">${m1 ? f1(m1.req) : '—'}</div><div style="font-size:11px;color:#5a7a82">a ${Math.round(obj * 100)}% de ocupación</div></div>
+    <div style="background:#fff;border-radius:10px;padding:12px 18px"><div style="font-size:11px;color:#5a7a82;font-weight:700">BALANCE · ${m1 ? m1.label.toUpperCase() : ''}</div><div style="font-size:22px;margin-top:4px">${m1 && m1.req !== null ? veredicto(disp - m1.req) : '—'}</div></div></div>`;
+
+  const ctx = document.getElementById('indChart').getContext('2d');
+  if (indChartInstance) indChartInstance.destroy();
+  indChartInstance = new Chart(ctx, {
+    data: {
+      labels: sem.map(x => 'S' + x.w.semana),
+      datasets: [
+        { type: 'bar', label: 'FTE requeridos', data: sem.map(x => x.off ? 0 : +(x.req || 0).toFixed(2)), backgroundColor: ORANGE },
+        { type: 'line', label: 'FTE disponibles', data: sem.map(x => x.off ? 0 : +disp.toFixed(2)), borderColor: TEAL, backgroundColor: TEAL, pointRadius: 3, tension: 0 },
+      ],
+    },
+    options: { responsive: true, plugins: { legend: { position: 'bottom' } }, scales: { y: { beginAtZero: true, title: { display: true, text: 'FTE' } } } },
+  });
 }
 
 // ── Hoja de cierre de proyecto ──────────────────────────────────────────────
@@ -1427,6 +1539,7 @@ HapticaAuth.init({
   requiredView: 'staffing',
   onReady: (session) => {
     misPersona = session.persona;
+    if (puedeVerIndicadores(session)) document.getElementById('tabIndicadores').style.display = '';
     HapticaNav.render('navContainer', { ...session, currentView: 'staffing' });
     loadData();
   }

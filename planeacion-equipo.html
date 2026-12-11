@@ -547,7 +547,7 @@ function computeWeekly() {
     personasActivas.filter(x => activaEn(x, w.monday)).forEach(x => evaluar(x, capOf(x)));
     hires.filter(h => hireMonday(h) <= w.monday).forEach(h => evaluar(hireKey(h), 1));
     const total = asignada + porReasignar + simulada + vacantesH;
-    return { w, off, porRol, resPersona, residual, asignada, porReasignar, simulada, vacantes: vacantesH, demanda: total, headcount, nPersonas, nuevos, capacidad, carga: capacidad > 0 ? total / capacidad : null };
+    return { w, off, fac, porRol, resPersona, residual, asignada, porReasignar, simulada, vacantes: vacantesH, demanda: total, headcount, nPersonas, nuevos, capacidad, carga: capacidad > 0 ? total / capacidad : null };
   });
 }
 
@@ -570,16 +570,18 @@ function renderHorizontes(weekly) {
     const sumDem = ventana.reduce((a, x) => a + x.demanda, 0);
     const sumCap = ventana.reduce((a, x) => a + x.capacidad, 0);
     const demProm = sumDem / n;
-    const headProm = ventana.reduce((a, x) => a + x.headcount, 0) / n;
+    const headProm = ventana.reduce((a, x) => a + x.headcount / (x.fac || 1), 0) / n; // personas (FTE nominal)
     const carga = sumCap > 0 ? sumDem / sumCap : null;
     const vacProm = ventana.reduce((a, x) => a + x.vacantes, 0) / n;
     const filaVac = vacProm > 0.05
       ? `<div class="hz-row">Vacantes sin cubrir <b>${fmt(vacProm)} h/sem <span style="font-size:12px;font-weight:600;color:#5a7a82">≈ ${(vacProm / HORAS_SEMANA).toFixed(1)} FTE</span></b></div>`
       : '';
 
-    const fte = demProm / (HORAS_SEMANA * objetivo);
+    // FTE por semana sobre horas efectivas: una semana al 60% ofrece 24 h por FTE, no 40
+    const efH = x => HORAS_SEMANA * (x.fac || 1) * objetivo;
+    const fte = ventana.reduce((a, x) => a + x.demanda / efH(x), 0) / n;
     const residProm = ventana.reduce((a, x) => a + x.residual, 0) / n;
-    const residFte = residProm / (HORAS_SEMANA * objetivo);
+    const residFte = ventana.reduce((a, x) => a + x.residual / efH(x), 0) / n;
     const filaRes = residProm > 0.05
       ? `<div class="hz-row">Horas residuales <b>${fmt(residProm)} h/sem <span style="font-size:12px;font-weight:600;color:#5a7a82">≈ ${residFte.toFixed(1)} FTE</span></b></div>`
       : '';
@@ -1250,10 +1252,12 @@ function renderPorRol(weekly) {
     const dem = ventana.reduce((a, x) => a + ((x.porRol[rol] && x.porRol[rol].demanda) || 0), 0);
     const cap = ventana.reduce((a, x) => a + ((x.porRol[rol] && x.porRol[rol].capacidad) || 0), 0);
     const demProm = dem / k;
-    const fteEq = cap / k / HORAS_SEMANA;
-    const fteReq = demProm / (HORAS_SEMANA * objetivo);
+    const fh = x => HORAS_SEMANA * (x.fac || 1);
+    const pr = x => x.porRol[rol] || {};
+    const fteEq = ventana.reduce((a, x) => a + (pr(x).capacidad || 0) / fh(x), 0) / k;
+    const fteReq = ventana.reduce((a, x) => a + (pr(x).demanda || 0) / (fh(x) * objetivo), 0) / k;
     const res = ventana.reduce((a, x) => a + ((x.porRol[rol] && x.porRol[rol].residual) || 0), 0) / k;
-    const fteRes = res / (HORAS_SEMANA * objetivo);
+    const fteRes = ventana.reduce((a, x) => a + (pr(x).residual || 0) / (fh(x) * objetivo), 0) / k;
     return { carga: cap > 0 ? dem / cap : null, demProm, fteEq, fteReq, fteRes, brecha: fteReq - (fteEq - fteRes) };
   };
   const celdaBrecha = b => b > 0.5 ? `<span class="gap-short">Faltan ${b.toFixed(1)}</span>`
