@@ -1001,7 +1001,49 @@ function renderIndicadoresAuditoria(c) {
     <div style="font-size:12px;color:#5a7a82;margin-top:6px">«Cobertura» compara las horas/sem presupuestadas de cada mes contra el promedio de las últimas 8 semanas (${Math.round(refH)} h/sem). Si el mes está muy por debajo, probablemente faltan proyectos por presupuestar o vender, no que sobre gente. «Horas/sem por llenar» = lo que habría que vender o presupuestar para llegar al objetivo con el equipo actual. Balance (+ sobran, − faltan) a distintas ocupaciones objetivo.</div>
     ${tab(['Mes', 'h/sem presup.', 'Cobertura vs últimas 8 sem.', 'Balance a 75%', 'Balance a ' + Math.round(obj * 100) + '%', 'Balance a 95%', 'h/sem por llenar'], filasM)}</details>`;
 
-  document.getElementById('indAuditoria').innerHTML = dec + eq + dt + orig + back;
+  // 6. Qué proyectos explican las caídas de demanda entre semanas
+  const act = sem.filter(x => !x.off);
+  const hProy = {}; // hProy[key][proyecto] = horas
+  allData.forEach(r => {
+    if (!r.horaspresupuestadas) return;
+    const k = semanaAnioKey(r.semana, r.año);
+    (hProy[k] = hProy[k] || {})[r.proyecto || '—'] = ((hProy[k] || {})[r.proyecto || '—'] || 0) + r.horaspresupuestadas;
+  });
+  const trans = [];
+  for (let i = 1; i < act.length; i++) {
+    const a = act[i - 1], b = act[i];
+    const proys = new Set([...Object.keys(hProy[a.w.key] || {}), ...Object.keys(hProy[b.w.key] || {})]);
+    const deltas = [...proys].map(p => [p, ((hProy[b.w.key] || {})[p] || 0) / b.ef - ((hProy[a.w.key] || {})[p] || 0) / a.ef,
+      ((hProy[b.w.key] || {})[p] || 0) - ((hProy[a.w.key] || {})[p] || 0)]).filter(d => Math.abs(d[1]) >= 0.05).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]));
+    trans.push({ a, b, d: b.req - a.req, top: deltas.slice(0, 4) });
+  }
+  const fmtD = v => (v > 0 ? '+' : '') + f1(v);
+  const caidas = `<details style="${box}" open><summary style="${sum}">6. Qué proyectos explican los cambios de una semana a otra</summary>
+    <div style="font-size:12px;color:#5a7a82;margin-top:6px">Variación de FTE requeridos entre semanas activas consecutivas y los proyectos que más pesan en el cambio (FTE y horas). Marcadas en rojo las caídas de 1 FTE o más. Si el cambio en FTE no viene acompañado de cambio en horas (0 h), es efecto de la capacidad de la semana (festivos o semana parcial), no de la demanda.</div>
+    ${tab(['De → a', 'Δ FTE requeridos', 'Proyectos que más cambian'], trans.map(t => [`S${t.a.w.semana} → S${t.b.w.semana}`,
+      `<span style="font-weight:700;color:${t.d <= -1 ? '#dc2626' : t.d >= 1 ? '#059669' : '#1a2e35'}">${fmtD(t.d)}</span>`,
+      `<div style="text-align:left;white-space:normal">${t.top.map(([p, d, h]) => `${p}: ${fmtD(d)} FTE (${h > 0 ? '+' : ''}${Math.round(h)} h)`).join(' · ') || '—'}</div>`]))}</details>`;
+
+  // 7. Proyectos que dejan de tener horas dentro del horizonte
+  const ultima = {}; // ultima[proyecto] = { monday, semana, año }
+  const orden = {}; getFullWeekRange().forEach(w => { orden[w.key] = w.monday; });
+  allData.forEach(r => {
+    if (!r.horaspresupuestadas || !r.proyecto) return;
+    const k = semanaAnioKey(r.semana, r.año), m = orden[k];
+    if (m === undefined) return;
+    if (!ultima[r.proyecto] || m > ultima[r.proyecto].monday) ultima[r.proyecto] = { monday: m, semana: r.semana, año: r.año, key: k };
+  });
+  const lastWin = futuras[Math.min(11, futuras.length - 1)].monday;
+  const terminan = Object.entries(ultima).filter(([, u]) => u.monday >= futuras[0].monday && u.monday < lastWin).map(([p, u]) => {
+    const prev = getFullWeekRange().filter(w => w.monday <= u.monday && w.monday > u.monday - 4 * 7 * 86400000 - 1);
+    const hs = prev.reduce((a, w) => a + ((hProy[w.key] || {})[p] || 0), 0) / (prev.length || 1);
+    return { p, u, hs };
+  }).sort((a, b) => a.u.monday - b.u.monday);
+  const fin = `<details style="${box}" open><summary style="${sum}">7. Proyectos cuyo presupuesto termina antes de la semana ${futuras[Math.min(11, futuras.length - 1)].semana}</summary>
+    <div style="font-size:12px;color:#5a7a82;margin-top:6px">Última semana con horas presupuestadas y h/sem promedio de las 4 últimas semanas. Si un proyecto sigue vivo pero su presupuesto está cortado, la caída es de captura (hay que presupuestar), no de demanda real.</div>
+    ${terminan.length ? tab(['Proyecto', 'Última semana con horas', 'h/sem (últimas 4)', '≈ FTE que libera'], terminan.map(x => [x.p, `S${x.u.semana}/${x.u.año}`, Math.round(x.hs), f1(x.hs / (40 * obj))])) : '<div style="font-size:12px;margin-top:8px">Ningún proyecto termina dentro del horizonte.</div>'}</details>`;
+
+  document.getElementById('indAuditoria').innerHTML = caidas + fin + dec + eq + dt + orig + back;
 }
 
 function renderIndicadores() {
