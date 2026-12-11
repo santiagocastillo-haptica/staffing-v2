@@ -373,6 +373,8 @@
       <h3 style="font-size:14px;margin:18px 0 8px;color:#003237">Semana a semana (próximas 12 semanas)</h3>
       <div style="background:#fff;border-radius:10px;padding:14px;margin-bottom:12px"><canvas id="indChart" height="90"></canvas></div>
       <div id="indSemanal" style="overflow-x:auto"></div>
+      <h3 style="font-size:14px;margin:22px 0 8px;color:#003237">Para validar el cálculo y decidir</h3>
+      <div id="indAuditoria"></div>
     </div>
 
     <div id="ganttView" style="display:none">
@@ -905,7 +907,7 @@ function setMainView(view) {
   if (view === 'clasico' && !clasicoLoaded) loadClasicoView();
   if (view === 'gantt') loadGanttView();
   if (view === 'cierre') loadCierreView();
-  if (view === 'indicadores') loadIndicadoresView();
+  if (view === 'indicadores') { indEquipo = null; loadIndicadoresView(); } // relee Roles_Usuarios cada vez que se abre
 }
 
 // ── Indicadores: FTE requeridos vs disponibles (solo Santiago y María Camila) ──
@@ -923,7 +925,11 @@ async function loadIndicadoresView() {
     try {
       const [todas, est, caps] = await Promise.all([fetchAllPersonas(), fetchPersonasInactivas(), fetchCapacidadesPersonas()]);
       const activas = todas.filter(p => !est.inactivas.has(p));
-      indEquipo = { n: activas.length, fte: activas.reduce((a, p) => a + (p in caps ? caps[p] : 1), 0) };
+      indEquipo = {
+        n: activas.length, fte: activas.reduce((a, p) => a + (p in caps ? caps[p] : 1), 0),
+        activas: activas.map(p => ({ p, cap: p in caps ? caps[p] : 1 })).sort((a, b) => a.p.localeCompare(b.p)),
+        inactivas: todas.filter(p => est.inactivas.has(p)).sort(),
+      };
     } catch (e) {
       document.getElementById('indKpis').innerHTML = '<div class="state-msg">⚠️ No se pudo leer Roles_Usuarios.</div>';
       return;
@@ -931,6 +937,73 @@ async function loadIndicadoresView() {
   }
   renderIndicadores();
 }
+function renderIndicadoresAuditoria(c) {
+  const { obj, disp, futuras, horas, calc, mens, sem, f1, th, td } = c;
+  const box = 'background:#fff;border-radius:10px;padding:12px 16px;margin-bottom:10px';
+  const sum = 'cursor:pointer;font-weight:700;font-size:13px;color:#003237';
+  const activasSet = new Set(indEquipo.activas.map(x => x.p));
+  const tab = (head, rows) => `<table style="border-collapse:collapse;width:100%;margin-top:8px"><thead><tr>${head.map((h, i) => `<th style="${th}${i ? '' : ';text-align:left'}">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => '<tr>' + r.map((v, i) => `<td style="${td}${i ? '' : ';text-align:left'}">${v}</td>`).join('') + '</tr>').join('')}</tbody></table>`;
+
+  // 1. Equipo contado
+  const eq = `<details style="${box}"><summary style="${sum}">1. Equipo contado: ${indEquipo.n} personas = ${f1(disp)} FTE</summary>
+    <div style="font-size:12px;color:#5a7a82;margin-top:6px">Suma de la columna Capacidad de Roles_Usuarios (vacía = 100%). No cuentan: Activo = Excluir / Retirado / No.</div>
+    ${tab(['Persona', 'Capacidad'], indEquipo.activas.map(x => [x.p, Math.round(x.cap * 100) + '%']))}
+    ${indEquipo.inactivas.length ? `<div style="font-size:12px;margin-top:8px"><b>Marcadas inactivas (no cuentan):</b> ${indEquipo.inactivas.join(', ')}</div>` : ''}</details>`;
+
+  // 2. Detalle semanal con la configuración usada
+  const det = futuras.slice(0, 12).map(calc).map(x => {
+    const cfg = configMap[x.w.key] || configMap[x.w.semana] || {};
+    const fuente = configMap[x.w.key] ? '' : (configMap[x.w.semana] ? ' ⚠ (config sin año)' : '');
+    return [`S${x.w.semana}/${x.w.año}`, (cfg.festivos || 0) + fuente, cfg.tardes_libres || 0, Math.round(factorSemana(x.w.key) * 100) + '%', Math.round(x.cap * 100) + '%', Math.round(x.h), x.off ? '—' : f1(x.ef), x.off ? '—' : f1(x.req)];
+  });
+  const dt = `<details style="${box}"><summary style="${sum}">2. Cálculo semana a semana (festivos y capacidad usados)</summary>
+    <div style="font-size:12px;color:#5a7a82;margin-top:6px">Capacidad = (40 − 8 × festivos − 4 × tardes libres) ÷ 40 × factor de la semana. FTE requeridos = horas ÷ horas efectivas por FTE. Si ves una semana con capacidad 0% que no es 52, 53, revisa Config_Cargabilidad.</div>
+    ${tab(['Semana', 'Festivos', 'Tardes libres', 'Factor', 'Capacidad', 'Horas presup.', 'Horas efectivas/FTE', 'FTE requeridos'], det)}</details>`;
+
+  // 3. De dónde vienen las horas: por proyecto y por persona no activa (próximas 12 semanas)
+  const keys12 = new Set(sem.filter(x => !x.off).map(x => x.w.key));
+  const porProy = {}, noActivas = {};
+  allData.forEach(r => {
+    if (!keys12.has(semanaAnioKey(r.semana, r.año)) || !r.horaspresupuestadas) return;
+    porProy[r.proyecto || '—'] = (porProy[r.proyecto || '—'] || 0) + r.horaspresupuestadas;
+    if (!activasSet.has(r.colaborador)) noActivas[r.colaborador] = (noActivas[r.colaborador] || 0) + r.horaspresupuestadas;
+  });
+  const totH = Object.values(porProy).reduce((a, v) => a + v, 0) || 1;
+  const nSem = keys12.size || 1;
+  const top = Object.entries(porProy).sort((a, b) => b[1] - a[1]).slice(0, 12);
+  const noAct = Object.entries(noActivas).sort((a, b) => b[1] - a[1]);
+  const orig = `<details style="${box}"><summary style="${sum}">3. De dónde salen las horas (próximas ${nSem} semanas activas)</summary>
+    ${tab(['Proyecto', 'Horas', 'h/sem', '% demanda'], top.map(([p, h]) => [p, Math.round(h), f1(h / nSem), Math.round(h / totH * 100) + '%']))}
+    ${noAct.length ? `<div style="font-size:12px;margin-top:10px;color:#b45309"><b>Horas asignadas a personas que NO cuentan como equipo activo</b> (suman a la demanda pero no a los disponibles): ${noAct.map(([p, h]) => p + ' ' + Math.round(h) + ' h').join(' · ')}</div>` : '<div style="font-size:12px;margin-top:10px;color:#059669">Toda la demanda está asignada a personas activas.</div>'}</details>`;
+
+  // 4. Contraste con lo real: últimas 8 semanas
+  const pasadas = getFullWeekRange().filter(w => w.monday < futuras[0].monday).slice(-8).map(w => {
+    const x = calc(w);
+    const ejec = allData.filter(r => semanaAnioKey(r.semana, r.año) === w.key).reduce((a, r) => a + r.horasejecutadas, 0);
+    return { ...x, ejec };
+  });
+  const back = `<details style="${box}"><summary style="${sum}">4. Contraste con lo real: últimas 8 semanas</summary>
+    <div style="font-size:12px;color:#5a7a82;margin-top:6px">Si con este mismo equipo el FTE requerido (por presupuesto o por horas ejecutadas) ya estaba muy por debajo de los disponibles, la holgura es consistente con la realidad. Ojo: usa el equipo actual, no el de esas semanas.</div>
+    ${tab(['Semana', 'Presupuestadas', 'Ejecutadas', 'FTE req. (presup.)', 'FTE req. (ejecut.)', 'Ocupación real'], pasadas.map(x => x.off ? [`S${x.w.semana}/${x.w.año}`, Math.round(x.h), Math.round(x.ejec), 'OFF', 'OFF', '—'] : [`S${x.w.semana}/${x.w.año}`, Math.round(x.h), Math.round(x.ejec), f1(x.req), f1(x.ef > 0 ? x.ejec / x.ef : null), Math.round(x.ejec / (disp * 40 * x.cap) * 100) + '%']))}</details>`;
+
+  // 5. Qué tan completo está el presupuesto futuro + sensibilidad + horas por vender
+  const recientes = pasadas.filter(x => !x.off && x.h > 0);
+  const refH = recientes.length ? recientes.reduce((a, x) => a + x.h, 0) / recientes.length : 0;
+  const filasM = mens.map(m => {
+    const hs = m.nAct ? m.h / m.nAct : 0;
+    const cobertura = refH ? Math.round(hs / refH * 100) + '%' : '—';
+    const bal = o => { const ef = m.ws.filter(x => !x.off).reduce((a, x) => a + 40 * x.cap * o, 0); return ef > 0 ? disp - m.h / ef : null; };
+    const fmtB = v => v === null ? '—' : (v >= 0 ? '+' : '') + f1(v);
+    const porLlenar = m.req === null ? '—' : Math.max(0, Math.round((disp - m.req) * 40 * obj));
+    return [m.label, f1(hs) === '—' ? '—' : Math.round(hs), cobertura, fmtB(bal(0.75)), fmtB(bal(obj)), fmtB(bal(0.95)), porLlenar];
+  });
+  const dec = `<details style="${box}" open><summary style="${sum}">5. Para decidir: ¿es holgura real o presupuesto sin cargar?</summary>
+    <div style="font-size:12px;color:#5a7a82;margin-top:6px">«Cobertura» compara las horas/sem presupuestadas de cada mes contra el promedio de las últimas 8 semanas (${Math.round(refH)} h/sem). Si el mes está muy por debajo, probablemente faltan proyectos por presupuestar o vender, no que sobre gente. «Horas/sem por llenar» = lo que habría que vender o presupuestar para llegar al objetivo con el equipo actual. Balance (+ sobran, − faltan) a distintas ocupaciones objetivo.</div>
+    ${tab(['Mes', 'h/sem presup.', 'Cobertura vs últimas 8 sem.', 'Balance a 75%', 'Balance a ' + Math.round(obj * 100) + '%', 'Balance a 95%', 'h/sem por llenar'], filasM)}</details>`;
+
+  document.getElementById('indAuditoria').innerHTML = dec + eq + dt + orig + back;
+}
+
 function renderIndicadores() {
   if (!indEquipo) return;
   const objEl = document.getElementById('indObjetivo');
@@ -984,6 +1057,8 @@ function renderIndicadores() {
     <div style="background:#fff;border-radius:10px;padding:12px 18px"><div style="font-size:11px;color:#5a7a82;font-weight:700">FTE DISPONIBLES (EQUIPO)</div><div style="font-size:26px;font-weight:800;color:#003237">${f1(disp)}</div><div style="font-size:11px;color:#5a7a82">${indEquipo.n} personas activas</div></div>
     <div style="background:#fff;border-radius:10px;padding:12px 18px"><div style="font-size:11px;color:#5a7a82;font-weight:700">FTE REQUERIDOS · ${m1 ? m1.label.toUpperCase() : ''}</div><div style="font-size:26px;font-weight:800;color:#FA4616">${m1 ? f1(m1.req) : '—'}</div><div style="font-size:11px;color:#5a7a82">a ${Math.round(obj * 100)}% de ocupación</div></div>
     <div style="background:#fff;border-radius:10px;padding:12px 18px"><div style="font-size:11px;color:#5a7a82;font-weight:700">BALANCE · ${m1 ? m1.label.toUpperCase() : ''}</div><div style="font-size:22px;margin-top:4px">${m1 && m1.req !== null ? veredicto(disp - m1.req) : '—'}</div></div></div>`;
+
+  renderIndicadoresAuditoria({ obj, disp, futuras, horas, calc, mens, sem, f1, th, td });
 
   const ctx = document.getElementById('indChart').getContext('2d');
   if (indChartInstance) indChartInstance.destroy();
